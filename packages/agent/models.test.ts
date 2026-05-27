@@ -1,7 +1,11 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import type { ProviderOptionsByProvider } from "./models";
 
 const createGatewayCalls: Array<Record<string, unknown>> = [];
+const createOpenAICompatibleCalls: Array<Record<string, unknown>> = [];
+const originalCloudflareBaseUrl = process.env.CLOUDFLARE_AI_BASE_URL;
+const originalCloudflareApiKey = process.env.CLOUDFLARE_AI_API_KEY;
+const originalCloudflareApiToken = process.env.CLOUDFLARE_API_TOKEN;
 
 mock.module("ai", () => {
   const gateway = (modelId: string) => ({ modelId });
@@ -23,12 +27,40 @@ mock.module("@ai-sdk/devtools", () => ({
   devToolsMiddleware: () => ({ kind: "devtools-middleware" }),
 }));
 
+mock.module("@ai-sdk/openai-compatible", () => ({
+  createOpenAICompatible: (settings: Record<string, unknown>) => {
+    createOpenAICompatibleCalls.push(settings);
+    return (modelId: string) => ({ modelId });
+  },
+}));
+
 const {
   gateway,
   getProviderOptionsForModel,
   mergeProviderOptions,
   shouldApplyOpenAIReasoningDefaults,
 } = await import("./models");
+
+afterEach(() => {
+  createOpenAICompatibleCalls.length = 0;
+  if (originalCloudflareBaseUrl === undefined) {
+    delete process.env.CLOUDFLARE_AI_BASE_URL;
+  } else {
+    process.env.CLOUDFLARE_AI_BASE_URL = originalCloudflareBaseUrl;
+  }
+
+  if (originalCloudflareApiKey === undefined) {
+    delete process.env.CLOUDFLARE_AI_API_KEY;
+  } else {
+    process.env.CLOUDFLARE_AI_API_KEY = originalCloudflareApiKey;
+  }
+
+  if (originalCloudflareApiToken === undefined) {
+    delete process.env.CLOUDFLARE_API_TOKEN;
+  } else {
+    process.env.CLOUDFLARE_API_TOKEN = originalCloudflareApiToken;
+  }
+});
 
 describe("shouldApplyOpenAIReasoningDefaults", () => {
   test("returns true for existing GPT-5 variants", () => {
@@ -288,5 +320,37 @@ describe("gateway attribution headers", () => {
         },
       },
     ]);
+  });
+
+  test("routes Workers AI models through Cloudflare OpenAI-compatible provider", () => {
+    process.env.CLOUDFLARE_AI_BASE_URL =
+      "https://gateway.ai.cloudflare.com/v1/account/default/compat";
+    process.env.CLOUDFLARE_AI_API_KEY = "cf-token";
+
+    gateway("workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+
+    expect(createOpenAICompatibleCalls).toEqual([
+      {
+        name: "cloudflare-ai",
+        baseURL: "https://gateway.ai.cloudflare.com/v1/account/default/compat",
+        apiKey: "cf-token",
+        headers: {
+          "http-referer": "https://open-agents.dev",
+          "x-title": "Open Agents",
+        },
+      },
+    ]);
+  });
+
+  test("fails clearly when a Cloudflare model is selected without Cloudflare credentials", () => {
+    delete process.env.CLOUDFLARE_AI_BASE_URL;
+    delete process.env.CLOUDFLARE_AI_API_KEY;
+    delete process.env.CLOUDFLARE_API_TOKEN;
+
+    expect(() =>
+      gateway("workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
+    ).toThrow(
+      "Cloudflare AI models require CLOUDFLARE_AI_BASE_URL and CLOUDFLARE_AI_API_KEY or CLOUDFLARE_API_TOKEN.",
+    );
   });
 });

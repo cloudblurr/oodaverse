@@ -7,6 +7,7 @@ import type {
 import { nanoid } from "nanoid";
 import { deriveAuthUsername } from "@/lib/auth/username";
 import { db } from "@/lib/db/client";
+import { isPersonalMode } from "@/lib/personal-session";
 import * as schema from "@/lib/db/schema";
 
 function normalizeHost(value?: string): string | null {
@@ -148,20 +149,22 @@ export const auth = betterAuth({
     },
   },
 
-  socialProviders: {
-    vercel: {
-      clientId: process.env.NEXT_PUBLIC_VERCEL_APP_CLIENT_ID ?? "",
-      clientSecret: process.env.VERCEL_APP_CLIENT_SECRET ?? "",
-      scope: ["openid", "email", "profile", "offline_access"],
-      overrideUserInfoOnSignIn: true,
-      mapProfileToUser: mapVercelProfileToUser,
-    },
-    github: {
-      clientId: process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID ?? "",
-      clientSecret: process.env.GITHUB_CLIENT_SECRET ?? "",
-      mapProfileToUser: mapGitHubProfileToUser,
-    },
-  },
+  socialProviders: isPersonalMode()
+    ? {}
+    : {
+        vercel: {
+          clientId: process.env.NEXT_PUBLIC_VERCEL_APP_CLIENT_ID ?? "",
+          clientSecret: process.env.VERCEL_APP_CLIENT_SECRET ?? "",
+          scope: ["openid", "email", "profile", "offline_access"],
+          overrideUserInfoOnSignIn: true,
+          mapProfileToUser: mapVercelProfileToUser,
+        },
+        github: {
+          clientId: process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID ?? "",
+          clientSecret: process.env.GITHUB_CLIENT_SECRET ?? "",
+          mapProfileToUser: mapGitHubProfileToUser,
+        },
+      },
 
   advanced: {
     database: {

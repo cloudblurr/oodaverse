@@ -12,6 +12,7 @@ import type {
 
 const MODELS_DEV_URL = "https://models.dev/api.json";
 const MODELS_DEV_TIMEOUT_MS = 750;
+const CLOUDFLARE_DEFAULT_CONTEXT_WINDOW = 128_000;
 
 type GatewayModel = GatewayAvailableModel;
 
@@ -211,8 +212,49 @@ async function fetchGatewayModels(): Promise<GatewayModel[]> {
       return models;
     }
 
+    if (getConfiguredCloudflareModels().length > 0) {
+      console.warn(
+        "Vercel AI Gateway model discovery failed; using configured Cloudflare models only.",
+        error,
+      );
+      return [];
+    }
+
     throw error;
   }
+}
+
+function getConfiguredCloudflareModels(): AvailableModel[] {
+  const rawModels = process.env.CLOUDFLARE_AI_MODELS ?? "";
+  const modelIds = rawModels
+    .split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
+
+  return modelIds.map((id) => ({
+    id,
+    name: id,
+    description: "Cloudflare AI Gateway / Workers AI model",
+    modelType: "language",
+    context_window: CLOUDFLARE_DEFAULT_CONTEXT_WINDOW,
+  }));
+}
+
+function mergeModels(
+  gatewayModels: AvailableModel[],
+  cloudflareModels: AvailableModel[],
+): AvailableModel[] {
+  const modelsById = new Map<string, AvailableModel>();
+
+  for (const model of gatewayModels) {
+    modelsById.set(model.id, model);
+  }
+
+  for (const model of cloudflareModels) {
+    modelsById.set(model.id, model);
+  }
+
+  return Array.from(modelsById.values());
 }
 
 export async function fetchAvailableLanguageModels(): Promise<
@@ -232,7 +274,9 @@ export async function fetchAvailableLanguageModelsWithContext(): Promise<
     fetchModelsDevMetadataMap(),
   ]);
 
-  return models.map((model) =>
+  const modelsWithContext = models.map((model) =>
     addModelsDevMetadata(model, modelsDevMetadataMap),
   );
+
+  return mergeModels(modelsWithContext, getConfiguredCloudflareModels());
 }

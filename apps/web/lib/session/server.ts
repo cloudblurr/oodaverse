@@ -1,6 +1,11 @@
 import type { NextRequest } from "next/server";
 import type { Session } from "./types";
 import { auth } from "@/lib/auth/config";
+import {
+  ensurePersonalUser,
+  getPersonalSession,
+  isPersonalMode,
+} from "@/lib/personal-mode";
 
 function extractUsername(user: {
   name?: string | null;
@@ -15,6 +20,11 @@ function extractUsername(user: {
 export async function getSessionFromReq(
   req: NextRequest,
 ): Promise<Session | undefined> {
+  if (isPersonalMode()) {
+    await ensurePersonalUser();
+    return getPersonalSession();
+  }
+
   const baSession = await auth.api.getSession({
     headers: req.headers,
   });

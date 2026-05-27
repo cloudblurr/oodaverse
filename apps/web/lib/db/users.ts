@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { personalUserExists } from "@/lib/personal-mode";
 import { db } from "./client";
 import { users } from "./schema";
 
@@ -7,6 +8,10 @@ import { users } from "./schema";
  * Returns true if found, false otherwise. Lightweight query (only fetches the ID).
  */
 export async function userExists(userId: string): Promise<boolean> {
+  if (await personalUserExists(userId)) {
+    return true;
+  }
+
   const result = await db
     .select({ id: users.id })
     .from(users)

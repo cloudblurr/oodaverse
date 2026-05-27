@@ -8,6 +8,7 @@ import {
 } from "ai";
 import type { AnthropicLanguageModelOptions } from "@ai-sdk/anthropic";
 import type { OpenAIResponsesProviderOptions } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
 function supportsAdaptiveAnthropicThinking(modelId: string): boolean {
   return modelId.includes("4.6") || modelId.includes("4.7");
@@ -101,6 +102,37 @@ export interface GatewayOptions {
 
 export type { GatewayModelId, LanguageModel, JSONValue };
 
+const CLOUDFLARE_MODEL_PREFIXES = ["workers-ai/", "dynamic/"];
+
+function getCloudflareGatewayConfig(): GatewayConfig | undefined {
+  const baseURL = process.env.CLOUDFLARE_AI_BASE_URL;
+  const apiKey =
+    process.env.CLOUDFLARE_AI_API_KEY ?? process.env.CLOUDFLARE_API_TOKEN;
+
+  if (!baseURL || !apiKey) {
+    return undefined;
+  }
+
+  return { baseURL, apiKey };
+}
+
+function getConfiguredCloudflareModelIds(): Set<string> {
+  const rawModels = process.env.CLOUDFLARE_AI_MODELS ?? "";
+  return new Set(
+    rawModels
+      .split(",")
+      .map((model) => model.trim())
+      .filter(Boolean),
+  );
+}
+
+function shouldUseCloudflareGateway(modelId: string): boolean {
+  return (
+    CLOUDFLARE_MODEL_PREFIXES.some((prefix) => modelId.startsWith(prefix)) ||
+    getConfiguredCloudflareModelIds().has(modelId)
+  );
+}
+
 export function shouldApplyOpenAIReasoningDefaults(modelId: string): boolean {
   return modelId.startsWith("openai/gpt-5");
 }
@@ -170,7 +202,7 @@ export function getProviderOptionsForModel(
 }
 
 export function gateway(
-  modelId: GatewayModelId,
+  modelId: GatewayModelId | string,
   options: GatewayOptions = {},
 ): LanguageModel {
   const { config, providerOptionsOverrides, appName, appUrl } = options;
@@ -180,6 +212,17 @@ export function gateway(
     "x-title": appName ?? "Open Agents",
   };
 
+  const isCloudflareModel = shouldUseCloudflareGateway(modelId) && !config;
+  const cloudflareConfig = isCloudflareModel
+    ? getCloudflareGatewayConfig()
+    : undefined;
+
+  if (isCloudflareModel && !cloudflareConfig) {
+    throw new Error(
+      "Cloudflare AI models require CLOUDFLARE_AI_BASE_URL and CLOUDFLARE_AI_API_KEY or CLOUDFLARE_API_TOKEN.",
+    );
+  }
+
   const baseGateway = config
     ? createGateway({
         baseURL: config.baseURL,
@@ -188,7 +231,14 @@ export function gateway(
       })
     : createGateway({ headers: attributionHeaders });
 
-  let model: LanguageModel = baseGateway(modelId);
+  let model: LanguageModel = cloudflareConfig
+    ? createOpenAICompatible({
+        name: "cloudflare-ai",
+        baseURL: cloudflareConfig.baseURL,
+        apiKey: cloudflareConfig.apiKey,
+        headers: attributionHeaders,
+      })(modelId)
+    : baseGateway(modelId as GatewayModelId);
 
   const providerOptions = getProviderOptionsForModel(
     modelId,

@@ -19,6 +19,7 @@ let currentSession: {
 } | null = null;
 
 const originalFetch = globalThis.fetch;
+const originalCloudflareModels = process.env.CLOUDFLARE_AI_MODELS;
 
 function getRequestUrl(input: RequestInfo | URL): string {
   if (typeof input === "string") {
@@ -52,6 +53,11 @@ const routeModulePromise = import("./route");
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  if (originalCloudflareModels === undefined) {
+    delete process.env.CLOUDFLARE_AI_MODELS;
+  } else {
+    process.env.CLOUDFLARE_AI_MODELS = originalCloudflareModels;
+  }
 });
 
 describe("/api/models context window enrichment", () => {
@@ -61,6 +67,7 @@ describe("/api/models context window enrichment", () => {
     gatewayError = null;
     modelsDevApiData = {};
     currentSession = null;
+    delete process.env.CLOUDFLARE_AI_MODELS;
 
     globalThis.fetch = mock((input: RequestInfo | URL, _init?: RequestInit) => {
       requestedUrls.push(getRequestUrl(input));
@@ -303,5 +310,38 @@ describe("/api/models context window enrichment", () => {
         modelType: "language",
       },
     ]);
+  });
+
+  test("adds configured Cloudflare Workers AI models", async () => {
+    process.env.CLOUDFLARE_AI_MODELS =
+      "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast, dynamic/coding-agent";
+
+    gatewayModels.push({
+      id: "openai/gpt-5.4",
+      name: "GPT 5.4",
+      modelType: "language",
+    });
+
+    const { GET } = await routeModulePromise;
+    const response = await GET(new Request("http://localhost/api/models"));
+
+    expect(response.ok).toBe(true);
+
+    const body = (await response.json()) as {
+      models: Array<{
+        id: string;
+        description?: string;
+        context_window?: number;
+      }>;
+    };
+    const modelById = new Map(body.models.map((model) => [model.id, model]));
+
+    expect(modelById.get("workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast"))
+      .toMatchObject({
+        description: "Cloudflare AI Gateway / Workers AI model",
+        context_window: 128_000,
+      });
+    expect(modelById.has("dynamic/coding-agent")).toBe(true);
+    expect(modelById.has("openai/gpt-5.4")).toBe(true);
   });
 });

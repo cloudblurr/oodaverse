@@ -1,5 +1,7 @@
 import "server-only";
 import { auth } from "@/lib/auth/config";
+import { getPersonalGitHubToken } from "@/lib/personal-git-token";
+import { isPersonalMode } from "@/lib/personal-session";
 
 /**
  * Get a valid GitHub access token for the given user.
@@ -8,6 +10,14 @@ import { auth } from "@/lib/auth/config";
 export async function getUserGitHubToken(
   userId: string,
 ): Promise<string | null> {
+  const personalToken = getPersonalGitHubToken();
+  if (personalToken) {
+    return personalToken;
+  }
+  if (isPersonalMode()) {
+    return null;
+  }
+
   try {
     const result = await auth.api.getAccessToken({
       body: { providerId: "github", userId },

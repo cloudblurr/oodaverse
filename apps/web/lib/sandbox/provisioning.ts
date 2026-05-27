@@ -21,6 +21,7 @@ import {
   revokeInstallationToken,
   type ScopedInstallationToken,
 } from "@/lib/github/app";
+import { getPersonalGitHubToken } from "@/lib/personal-git-token";
 import { getGitHubUserProfile } from "@/lib/github/users";
 import {
   DEFAULT_SANDBOX_BASE_SNAPSHOT_ID,
@@ -141,6 +142,10 @@ async function getSetupToken(params: {
   if (!params.session.cloneUrl) {
     return undefined;
   }
+  const personalToken = getPersonalGitHubToken();
+  if (personalToken) {
+    return { token: personalToken } as ScopedInstallationToken;
+  }
   if (!params.session.repoOwner || !params.session.repoName) {
     throw new Error("Session is missing repository metadata");
   }
@@ -248,7 +253,7 @@ export async function provisionSessionSandbox(params: {
       },
     });
   } finally {
-    if (setupToken) {
+    if (setupToken && setupToken.token !== getPersonalGitHubToken()) {
       await revokeInstallationToken(setupToken.token);
     }
   }

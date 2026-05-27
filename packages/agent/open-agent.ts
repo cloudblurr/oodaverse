@@ -48,7 +48,8 @@ const callOptionsSchema = z.object({
 
 export type OpenAgentCallOptions = z.infer<typeof callOptionsSchema>;
 
-export const defaultModelLabel = "anthropic/claude-opus-4.6" as const;
+export const defaultModelLabel =
+  "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast" as GatewayModelId;
 export const defaultModel = gateway(defaultModelLabel);
 
 function normalizeAgentModelSelection(

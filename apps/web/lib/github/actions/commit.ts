@@ -23,6 +23,7 @@ import { createCommit, buildCoAuthor } from "@/lib/github/commit";
 import { getSessionById, updateSession } from "@/lib/db/sessions";
 import { isSandboxActive } from "@/lib/sandbox/utils";
 import { getServerSession } from "@/lib/session/get-server-session";
+import { getPersonalGitHubToken } from "@/lib/personal-git-token";
 import {
   generateBranchName,
   generateCommitMessage,
@@ -85,6 +86,92 @@ async function pushBranchToRemote(params: {
   } finally {
     await revokeInstallationToken(syncToken.token);
   }
+}
+
+async function commitAndPushWithPersonalToken(params: {
+  sandbox: Awaited<ReturnType<typeof connectSandbox>>;
+  cwd: string;
+  branch: string;
+  commitMessage?: string;
+  sessionTitle: string;
+  token: string;
+}): Promise<CommitResult> {
+  const { sandbox, cwd, branch, token, sessionTitle } = params;
+
+  if (await checkUncommitted(sandbox)) {
+    try {
+      await stageAll(sandbox);
+    } catch {
+      return {
+        committed: false,
+        pushed: false,
+        branchName: branch,
+        error: "Failed to stage changes",
+      };
+    }
+
+    const diff = await getStagedDiff(sandbox);
+    const commitMessage =
+      params.commitMessage?.trim() ||
+      (await generateCommitMessage(diff, sessionTitle));
+
+    const commitResult = await sandbox.exec(
+      `git commit -m ${JSON.stringify(commitMessage)}`,
+      cwd,
+      60000,
+    );
+
+    if (!commitResult.success) {
+      return {
+        committed: false,
+        pushed: false,
+        branchName: branch,
+        error: toGitErrorMessage(commitResult),
+      };
+    }
+
+    const pushResult = await withTemporaryGitHubAuth(sandbox, token, () =>
+      sandbox.exec(`GIT_TERMINAL_PROMPT=0 git push -u origin ${branch}`, cwd, 60000),
+    );
+
+    if (!pushResult.success) {
+      return {
+        committed: true,
+        pushed: false,
+        branchName: branch,
+        commitMessage,
+        error: `Failed to push commits: ${toGitErrorMessage(pushResult)}`,
+      };
+    }
+
+    const shaResult = await sandbox.exec("git rev-parse HEAD", cwd, 5000);
+    return {
+      committed: true,
+      pushed: true,
+      branchName: branch,
+      commitMessage,
+      commitSha: shaResult.success ? shaResult.stdout.trim() : undefined,
+    };
+  }
+
+  if (!(await hasCommitsToPush({ sandbox, cwd }))) {
+    return { committed: false, pushed: false, branchName: branch };
+  }
+
+  const pushResult = await withTemporaryGitHubAuth(sandbox, token, () =>
+    sandbox.exec(`GIT_TERMINAL_PROMPT=0 git push -u origin ${branch}`, cwd, 60000),
+  );
+
+  if (!pushResult.success) {
+    return {
+      committed: false,
+      pushed: false,
+      branchName: branch,
+      error: `Failed to push commits: ${toGitErrorMessage(pushResult)}`,
+    };
+  }
+
+  return { committed: false, pushed: true, branchName: branch };
 }
 
 export interface CommitResult {
@@ -199,6 +286,27 @@ export async function commitChanges(params: {
 
   if (resolvedBranch !== branchName) {
     await updateSession(sessionId, { branch: resolvedBranch }).catch(() => {});
+  }
+
+  const personalGitHubToken = getPersonalGitHubToken();
+  if (personalGitHubToken) {
+    const normalizedTitle = commitTitle?.trim() ?? "";
+    const normalizedBody = commitBody?.trim() ?? "";
+    const manualMessage =
+      normalizedTitle.length > 0
+        ? [normalizedTitle.slice(0, 72), normalizedBody]
+            .filter(Boolean)
+            .join("\n\n")
+        : undefined;
+
+    return commitAndPushWithPersonalToken({
+      sandbox,
+      cwd,
+      branch: resolvedBranch,
+      sessionTitle,
+      token: personalGitHubToken,
+      ...(manualMessage ? { commitMessage: manualMessage } : {}),
+    });
   }
 
   if (await checkUncommitted(sandbox)) {

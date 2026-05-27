@@ -1,8 +1,14 @@
 import { checkBotProtection } from "@/lib/botid";
-import { gateway, generateText } from "ai";
+import { generateText } from "ai";
+import { gateway } from "@open-agents/agent";
 import { z } from "zod";
 import { checkRateLimit, rateLimitKey } from "@/lib/rate-limit";
 import { getServerSession } from "@/lib/session/get-server-session";
+
+const TITLE_MODEL_ID =
+  process.env.CLOUDFLARE_TITLE_MODEL ??
+  process.env.CLOUDFLARE_AI_MODELS?.split(",")[0]?.trim() ??
+  "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 /**
  * Generates a short, descriptive session title from a user message using AI.
@@ -18,7 +24,7 @@ export async function generateSessionTitle(
 
   try {
     const result = await generateText({
-      model: gateway("anthropic/claude-haiku-4.5"),
+      model: gateway(TITLE_MODEL_ID),
       prompt: `You are a developer tool that names coding sessions. Generate a concise title (max 5 words) for a coding session based on the user's first message below. The title should help the user quickly identify what this session is about at a glance. Do NOT use quotes or punctuation around the title. Respond with ONLY the title, nothing else.
 
 User message:
@@ -81,10 +87,7 @@ export async function POST(req: Request) {
   const title = await generateSessionTitle(message);
 
   if (!title) {
-    return Response.json(
-      { error: "Failed to generate title" },
-      { status: 500 },
-    );
+    return Response.json({ title: message.trim().slice(0, 60) });
   }
 
   return Response.json({ title });

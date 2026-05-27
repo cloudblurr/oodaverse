@@ -7,6 +7,7 @@ import {
 import { checkBotProtection } from "@/lib/botid";
 import { getGitHubUserProfile } from "@/lib/github/users";
 import { updateSession } from "@/lib/db/sessions";
+import { getPersonalGitHubToken } from "@/lib/personal-git-token";
 import { parseGitHubHttpsUrl } from "@/lib/github/urls";
 import {
   verifyRepoAccess,
@@ -156,6 +157,7 @@ export async function POST(req: Request) {
   // verify repo access (user permissions ∩ installation scope) and get
   // a repo-scoped read token for clone/setup when a repo is provided
   let setupToken: ScopedInstallationToken | undefined;
+  const personalGitHubToken = getPersonalGitHubToken() ?? undefined;
 
   if (repoUrl) {
     const parsedRepo = parseGitHubHttpsUrl(repoUrl);
@@ -166,24 +168,26 @@ export async function POST(req: Request) {
       );
     }
 
-    const access = await verifyRepoAccess({
-      userId: session.user.id,
-      owner: parsedRepo.owner,
-      repo: parsedRepo.repo,
-    });
+    if (!personalGitHubToken) {
+      const access = await verifyRepoAccess({
+        userId: session.user.id,
+        owner: parsedRepo.owner,
+        repo: parsedRepo.repo,
+      });
 
-    if (!access.ok) {
-      return Response.json(
-        { error: getRepoAccessErrorMessage(access.reason) },
-        { status: 403 },
-      );
+      if (!access.ok) {
+        return Response.json(
+          { error: getRepoAccessErrorMessage(access.reason) },
+          { status: 403 },
+        );
+      }
+
+      setupToken = await mintInstallationToken({
+        installationId: access.installationId,
+        repositoryIds: [access.repositoryId],
+        permissions: { contents: "read" },
+      });
     }
-
-    setupToken = await mintInstallationToken({
-      installationId: access.installationId,
-      repositoryIds: [access.repositoryId],
-      permissions: { contents: "read" },
-    });
   }
 
   // ============================================
@@ -214,7 +218,7 @@ export async function POST(req: Request) {
         source,
       },
       options: {
-        githubToken: setupToken?.token,
+        githubToken: personalGitHubToken ?? setupToken?.token,
         gitUser,
         timeout: DEFAULT_SANDBOX_TIMEOUT_MS,
         vcpus: DEFAULT_SANDBOX_VCPUS,
